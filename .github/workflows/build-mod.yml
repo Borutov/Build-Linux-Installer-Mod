@@ -37,14 +37,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Aceitar licencas do Android SDK
-        run: yes | sdkmanager --licenses
+      - name: Instalar Android SDK e aceitar licencas
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
 
       - name: Instalar NDK e CMake
-        run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+        run: |
+          sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Criar chave de assinatura
         working-directory: upstream
@@ -71,13 +72,13 @@ jobs:
         run: |
           cp upstream/app/build/outputs/apk/release/app-release.apk LinuxInstaller-Mod.apk
 
-      - name: Guardar como artefato
+      - name: Guardar APK como artefato
         uses: actions/upload-artifact@v4
         with:
           name: LinuxInstaller-Mod-apk
           path: LinuxInstaller-Mod.apk
 
-      - name: Publicar em Releases
+      - name: Publicar APK em Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: mod-${{ github.run_number }}
