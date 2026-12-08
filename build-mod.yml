@@ -1,3 +1,4 @@
+
 name: Build Linux Installer Mod
 
 on:
@@ -14,17 +15,18 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+
     steps:
-      - name: Baixar este repositorio (contem o mod.patch)
+      - name: Baixar repositorio do mod
         uses: actions/checkout@v4
 
-      - name: Baixar o codigo-fonte original (v1.10.1)
+      - name: Baixar codigo-fonte original
         run: |
           git clone "$UPSTREAM_REPO" upstream
           cd upstream
           git checkout "$UPSTREAM_COMMIT"
 
-      - name: Aplicar o patch (botoes editaveis, teclado compacto, Firefox, tema do terminal)
+      - name: Aplicar mod.patch
         run: |
           cd upstream
           git apply --whitespace=nowarn ../mod.patch
@@ -36,57 +38,50 @@ jobs:
           java-version: '21'
 
       - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
 
       - name: Instalar NDK e CMake
-        run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+        run: |
+          sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
-      # A chave de assinatura precisa ser SEMPRE a mesma. Se mudar, o Android recusa instalar a
-      # atualizacao por cima do app anterior (e voce teria que desinstalar e perder o Kali).
-      # Na primeira execucao a chave e criada e guardada no repositorio (mod-release.keystore).
-      - name: Chave de assinatura (fixa entre builds)
+      - name: Criar chave de assinatura
         working-directory: upstream
         run: |
-          if [ -f ../mod-release.keystore ]; then
-            cp ../mod-release.keystore app/release.keystore
-            echo "Usando a chave ja guardada no repositorio."
-          else
-            keytool -genkeypair -v -keystore app/release.keystore -alias mod \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass modmodmod -keypass modmodmod \
-              -dname "CN=Linux Installer Mod"
-            cp app/release.keystore ../mod-release.keystore
-            echo "NEW_KEYSTORE=1" >> "$GITHUB_ENV"
-          fi
+          keytool -genkeypair -v \
+            -keystore app/release.keystore \
+            -alias mod \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass modmodmod \
+            -keypass modmodmod \
+            -dname "CN=Linux Installer Mod"
+
           printf 'storeFile=release.keystore\nstorePassword=modmodmod\nkeyAlias=mod\nkeyPassword=modmodmod\n' > key.properties
 
-      - name: Compilar o APK
+      - name: Compilar APK
         working-directory: upstream
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Separar o APK
-        run: cp upstream/app/build/outputs/apk/release/app-release.apk LinuxInstaller-Mod.apk
-
-      - name: Guardar a chave no repositorio (so na primeira vez)
-        if: env.NEW_KEYSTORE == '1'
+      - name: Separar APK
         run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add mod-release.keystore
-          git commit -m "Chave de assinatura do mod (nao apague)"
-          git push
+          cp upstream/app/build/outputs/apk/release/app-release.apk LinuxInstaller-Mod.apk
 
-      - name: Guardar como artefato
+      - name: Salvar artefato
         uses: actions/upload-artifact@v4
         with:
           name: LinuxInstaller-Mod-apk
           path: LinuxInstaller-Mod.apk
 
-      - name: Publicar em Releases (link direto para baixar no celular)
+      - name: Publicar em Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: mod-${{ github.run_number }}
           name: Linux Installer Mod #${{ github.run_number }}
           files: LinuxInstaller-Mod.apk
+          
