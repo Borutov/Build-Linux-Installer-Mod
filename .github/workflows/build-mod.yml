@@ -30,8 +30,11 @@ jobs:
           cd upstream
           git apply --whitespace=nowarn ../mod.patch
 
-      - name: Instalar Java 21
-        uses: actions/setup-java@v4
+      - name: Instalar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Aceitar licencas do Android SDK
+        run: yes | sdkmanager --licenses
         with:
           distribution: temurin
           java-version: '21'
