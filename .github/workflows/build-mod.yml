@@ -1,0 +1,115 @@
+name: Build Linux Installer Mod
+
+on:
+  workflow_dispatch:
+    inputs:
+      nova_chave:
+        description: "Aceito criar uma chave NOVA (o app instalado precisa ser desinstalado e o Kali e apagado)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: https://github.com/devwithzachary/LinuxOnAndroid.git
+  UPSTREAM_COMMIT: e4385391c172a8b39c343aec4f4ec1e2016c71de
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Baixar este repositorio (contem o mod.patch)
+        uses: actions/checkout@v4
+
+      - name: Baixar o codigo-fonte original (v1.10.1)
+        run: |
+          git clone "$UPSTREAM_REPO" upstream
+          cd upstream
+          git checkout "$UPSTREAM_COMMIT"
+
+      - name: Aplicar o patch (botoes editaveis, teclado compacto, Firefox, tema do terminal)
+        run: |
+          cd upstream
+          git apply --whitespace=nowarn ../mod.patch
+
+      - name: Instalar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # O SDK do Android ja vem instalado no runner. A acao android-actions/setup-android quebrou
+      # (tenta instalar o pacote "tools", que nao existe mais), entao usamos o SDK pre-instalado.
+      - name: Aceitar licencas do Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Instalar NDK e CMake
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"'
+
+      # A chave de assinatura precisa ser SEMPRE a mesma. Se mudar, o Android recusa instalar a
+      # atualizacao por cima do app anterior (e voce teria que desinstalar e perder o Kali).
+      # Na primeira execucao a chave e criada e guardada no repositorio (mod-release.keystore).
+      - name: Chave de assinatura (fixa entre builds)
+        working-directory: upstream
+        env:
+          NOVA_CHAVE: ${{ inputs.nova_chave }}
+        run: |
+          if [ -f ../mod-release.keystore ]; then
+            cp ../mod-release.keystore app/release.keystore
+            echo "Usando a chave ja guardada no repositorio."
+          elif [ "$NOVA_CHAVE" != "true" ]; then
+            echo "ERRO: mod-release.keystore nao esta na raiz deste repositorio."
+            echo "Criar outra chave em silencio faz o Android recusar a atualizacao do app instalado."
+            echo "Copie o mod-release.keystore do repositorio que gerou o app instalado, ou rode de novo marcando nova_chave."
+            exit 1
+          else
+            keytool -genkeypair -v -keystore app/release.keystore -alias mod \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass modmodmod -keypass modmodmod \
+              -dname "CN=Linux Installer Mod"
+            cp app/release.keystore ../mod-release.keystore
+            echo "NEW_KEYSTORE=1" >> "$GITHUB_ENV"
+          fi
+          printf 'storeFile=release.keystore\nstorePassword=modmodmod\nkeyAlias=mod\nkeyPassword=modmodmod\n' > key.properties
+
+      - name: Compilar o APK
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Separar o APK
+        run: cp upstream/app/build/outputs/apk/release/app-release.apk LinuxInstaller-Mod.apk
+
+      - name: Mostrar a assinatura do APK
+        run: |
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          SHA=$("$SIGNER" verify --print-certs LinuxInstaller-Mod.apk | grep -i 'SHA-256' | head -1 | awk '{print $NF}')
+          echo "Assinatura SHA-256: $SHA"
+          echo "CERT_SHA=${SHA:0:16}" >> "$GITHUB_ENV"
+
+      - name: Guardar a chave no repositorio (so na primeira vez)
+        if: env.NEW_KEYSTORE == '1'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add mod-release.keystore
+          git commit -m "Chave de assinatura do mod (nao apague)"
+          git push
+
+      - name: Guardar como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinuxInstaller-Mod-apk
+          path: LinuxInstaller-Mod.apk
+
+      - name: Publicar em Releases (link direto para baixar no celular)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mod-${{ github.run_number }}
+          name: Linux Installer Mod #${{ github.run_number }}
+          body: "Assinatura: ${{ env.CERT_SHA }}. Se mudar entre versoes, o Android recusa instalar por cima."
+          files: LinuxInstaller-Mod.apk
+          
